@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>OrdersCRM</title>
+<style>
+  body { font-family: Segoe UI, Arial, sans-serif; background:#0f172a; color:#e2e8f0; margin:0; padding:24px; }
+  h1 { margin:0 0 16px; }
+  .card { background:#1e293b; border-radius:12px; padding:16px; margin-bottom:16px; }
+  input, select, button { font:inherit; padding:8px 10px; border-radius:8px; border:1px solid #334155; background:#0f172a; color:#e2e8f0; }
+  button { background:#2563eb; border:none; cursor:pointer; }
+  button.danger { background:#dc2626; }
+  form.inline { display:inline; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  table { width:100%; border-collapse:collapse; }
+  th, td { text-align:left; padding:10px; border-bottom:1px solid #334155; vertical-align:top; }
+  .badge { padding:3px 10px; border-radius:999px; font-size:13px; }
+  .new { background:#2563eb; } .in_work { background:#d97706; } .done { background:#16a34a; }
+  a { color:#93c5fd; }
+</style>
+</head>
+<body>
+<h1>📦 OrdersCRM</h1>
+
+<div class="card">
+  <form class="row" method="get" action="/">
+    <input name="q" value="{{ q }}" placeholder="Поиск: имя, телефон, сайт, товар">
+    <select name="status">
+      <option value="">Все статусы</option>
+      {% for key, name in statuses.items() %}
+        <option value="{{ key }}" {% if key == current_status %}selected{% endif %}>{{ name }}</option>
+      {% endfor %}
+    </select>
+    <button>Найти</button>
+    <a href="/">Сбросить</a>
+  </form>
+</div>
+
+<div class="card">
+  <b>Добавить заказ вручную</b>
+  <form class="row" method="post" action="/panel/orders" style="margin-top:8px">
+    <input name="site" placeholder="Сайт" required>
+    <input name="customer" placeholder="Клиент" required>
+    <input name="phone" placeholder="Телефон">
+    <input name="items" placeholder="Что заказали" required>
+    <input name="total" type="number" step="0.01" placeholder="Сумма">
+    <button>Добавить</button>
+  </form>
+</div>
+
+<div class="card">
+  <table>
+    <tr><th>#</th><th>Дата</th><th>Сайт</th><th>Клиент</th><th>Заказ</th><th>Сумма</th><th>Статус</th><th></th></tr>
+    {% for o in orders %}
+    <tr>
+      <td>{{ o.id }}</td>
+      <td>{{ to_ekb(o.created_at) }}</td>
+      <td>{{ o.site }}</td>
+      <td>{{ o.customer }}<br><small>{{ o.phone }}</small></td>
+      <td>{{ o.items }}</td>
+      <td>{{ "{:,.0f}".format(o.total).replace(",", " ") }} ₽</td>
+      <td>
+        <span class="badge {{ o.status }}">{{ statuses[o.status] }}</span>
+        <form class="inline" method="post" action="/panel/orders/{{ o.id }}/status">
+          <select name="status" onchange="this.form.submit()">
+            {% for key, name in statuses.items() %}
+              <option value="{{ key }}" {% if key == o.status %}selected{% endif %}>{{ name }}</option>
+            {% endfor %}
+          </select>
+        </form>
+      </td>
+      <td>
+        <form class="inline" method="post" action="/panel/orders/{{ o.id }}/delete"
+              onsubmit="return confirm('Удалить заказ #{{ o.id }}?')">
+          <button class="danger">✕</button>
+        </form>
+      </td>
+    </tr>
+    {% else %}
+    <tr><td colspan="8">Заказов нет</td></tr>
+    {% endfor %}
+  </table>
+</div>
+</body>
+</html>
