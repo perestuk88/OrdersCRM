@@ -1,0 +1,32 @@
+# docker-compose.yml — запускает сразу две коробки: базу PostgreSQL и наше приложение.
+# Запуск: docker compose up --build    Остановка: Ctrl+C или docker compose down
+
+services:
+  db:
+    image: postgres:17-alpine          # готовый официальный PostgreSQL
+    environment:
+      POSTGRES_USER: crm
+      POSTGRES_PASSWORD: crm
+      POSTGRES_DB: orders
+    volumes:
+      - pgdata:/var/lib/postgresql/data   # данные хранятся тут и не пропадают при перезапуске
+    healthcheck:                       # проверка «база готова принимать запросы»
+      test: ["CMD-SHELL", "pg_isready -U crm -d orders"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+  app:
+    build: .                           # собираем из нашего Dockerfile
+    ports:
+      - "8000:8000"                    # порт компа 8000 -> порт коробки 8000
+    env_file: .env                     # почта и ключ нейросети из .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://crm:crm@db:5432/orders   # db — имя коробки с базой
+    depends_on:
+      db:
+        condition: service_healthy     # стартуем только когда база готова
+    restart: unless-stopped
+
+volumes:
+  pgdata:

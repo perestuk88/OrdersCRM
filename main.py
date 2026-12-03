@@ -9,6 +9,8 @@ from sqlmodel import SQLModel, Field, Session, create_engine, select, or_
 from mail_import import fetch_order_mails
 from ai import analyze_order
 
+import os
+
 load_dotenv()   # читаем логин и пароль почты из файла .env
 
 # --- Модель: как выглядит один заказ в базе ---
@@ -44,7 +46,10 @@ STATUSES = {"new": "Новый", "in_work": "В работе", "done": "Выпо
 URGENCY = {"high": "🔥 срочно", "normal": "обычный", "low": "не срочно"}
 EKB = timezone(timedelta(hours=5))   # время Екатеринбурга для показа
 
-engine = create_engine("sqlite:///orders.db")
+# Адрес базы берём из .env. Нет адреса — работаем как раньше, с файлом orders.db.
+# В Docker сюда подставляется PostgreSQL (см. docker-compose.yml).
+DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///orders.db")
+engine = create_engine(DATABASE_URL, pool_pre_ping=True)
 SQLModel.metadata.create_all(engine)
 
 app = FastAPI(title="OrdersCRM")
