@@ -1,8 +1,15 @@
 from datetime import datetime, timezone, timedelta
+from urllib.parse import quote
+from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Request, Form
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from sqlmodel import SQLModel, Field, Session, create_engine, select, or_
+
+from mail_import import fetch_order_mails
+from ai import analyze_order
+
+load_dotenv()   # читаем логин и пароль почты из файла .env
 
 # --- Модель: как выглядит один заказ в базе ---
 class Order(SQLModel, table=True):
@@ -13,6 +20,14 @@ class Order(SQLModel, table=True):
     items: str
     total: float = 0
     status: str = "new"            # new / in_work / done
+    source: str = "manual"         # manual — добавлен руками, email — из почты
+    message_id: str | None = Field(default=None, unique=True)  # ID письма, защита от дублей
+    raw_text: str = ""             # исходный текст письма
+    ai_status: str = ""            # "" — не разбирали, ok — разобрано ИИ, error — ошибка
+    urgency: str = ""              # high / normal / low (от ИИ)
+    summary: str = ""              # короткое описание заказа (от ИИ)
+    reply_draft: str = ""          # черновик ответа клиенту (от ИИ)
+    ai_error: str = ""             # текст ошибки, если разбор не удался
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 class OrderCreate(SQLModel):
@@ -26,6 +41,7 @@ class StatusUpdate(SQLModel):
     status: str
 
 STATUSES = {"new": "Новый", "in_work": "В работе", "done": "Выполнен"}
+URGENCY = {"high": "🔥 срочно", "normal": "обычный", "low": "не срочно"}
 EKB = timezone(timedelta(hours=5))   # время Екатеринбурга для показа
 
 engine = create_engine("sqlite:///orders.db")
@@ -39,10 +55,47 @@ def to_ekb(dt: datetime) -> str:
         dt = dt.replace(tzinfo=timezone.utc)
     return dt.astimezone(EKB).strftime("%d.%m.%Y %H:%M")
 
+def import_from_mail(days: int = 7) -> int:
+    """Забирает заказы из почты и сохраняет новые. Возвращает, сколько добавлено."""
+    added = 0
+    with Session(engine) as s:
+        for data in fetch_order_mails(days):
+            if data["message_id"]:
+                exists = s.exec(select(Order).where(Order.message_id == data["message_id"])).first()
+                if exists:
+                    continue             # это письмо уже загружали
+            received = data.pop("received_at")
+            order = Order(**data, source="email")
+            if received:
+                order.created_at = received.astimezone(timezone.utc)
+            s.add(order)
+            added += 1
+        s.commit()
+    return added
+
+def run_ai(order: Order) -> None:
+    """Разбирает заказ нейросетью и записывает результат в сам заказ."""
+    text = order.raw_text or f"Клиент: {order.customer}\nТелефон: {order.phone}\nЗаказ: {order.items}\nСумма: {order.total}"
+    try:
+        data = analyze_order(text)
+    except Exception as e:
+        order.ai_status, order.ai_error = "error", str(e)[:500]
+        return
+    if data["customer"]:
+        order.customer = data["customer"]
+    if data["phone"]:
+        order.phone = data["phone"]
+    if data["items"]:
+        order.items = data["items"]
+    if data["total"]:
+        order.total = data["total"]
+    order.urgency, order.summary, order.reply_draft = data["urgency"], data["summary"], data["reply"]
+    order.ai_status, order.ai_error = "ok", ""
+
 # ================= ВЕБ-ПАНЕЛЬ =================
 
 @app.get("/", response_class=HTMLResponse)
-def panel(request: Request, status: str = "", q: str = ""):
+def panel(request: Request, status: str = "", q: str = "", msg: str = ""):
     with Session(engine) as s:
         query = select(Order).order_by(Order.created_at.desc())
         if status in STATUSES:
@@ -54,8 +107,44 @@ def panel(request: Request, status: str = "", q: str = ""):
         orders = s.exec(query).all()
     return templates.TemplateResponse(request, "index.html", {
         "orders": orders, "statuses": STATUSES,
-        "current_status": status, "q": q, "to_ekb": to_ekb,
+        "current_status": status, "q": q, "msg": msg, "to_ekb": to_ekb, "urgency": URGENCY,
     })
+
+@app.post("/panel/import")
+def panel_import():
+    try:
+        added = import_from_mail()
+        msg = f"Загружено новых заказов из почты: {added}"
+    except Exception as e:
+        msg = f"Ошибка загрузки из почты: {e}"
+    return RedirectResponse(f"/?msg={quote(msg)}", status_code=303)
+
+@app.post("/panel/orders/{order_id}/ai")
+def panel_ai(order_id: int):
+    with Session(engine) as s:
+        order = s.get(Order, order_id)
+        if not order:
+            return RedirectResponse("/?msg=" + quote("Заказ не найден"), status_code=303)
+        run_ai(order)
+        s.add(order)
+        s.commit()
+        msg = f"Заказ #{order_id} разобран ИИ" if order.ai_status == "ok" else f"ИИ не смог разобрать заказ #{order_id}: {order.ai_error}"
+    return RedirectResponse(f"/?msg={quote(msg)}", status_code=303)
+
+@app.post("/panel/ai-all")
+def panel_ai_all():
+    done, failed = 0, 0
+    with Session(engine) as s:
+        orders = s.exec(select(Order).where(Order.ai_status != "ok")).all()
+        for order in orders:
+            run_ai(order)
+            s.add(order)
+            s.commit()             # сохраняем после каждого, чтобы не потерять при сбое
+            if order.ai_status == "ok":
+                done += 1
+            else:
+                failed += 1
+    return RedirectResponse("/?msg=" + quote(f"ИИ разобрал заказов: {done}, ошибок: {failed}"), status_code=303)
 
 @app.post("/panel/orders")
 def panel_create(site: str = Form(...), customer: str = Form(...), phone: str = Form(""),
@@ -85,6 +174,22 @@ def panel_delete(order_id: int):
     return RedirectResponse("/", status_code=303)
 
 # ================= API (для ботов и интеграций) =================
+
+@app.post("/orders/{order_id}/ai")
+def api_ai(order_id: int):
+    with Session(engine) as s:
+        order = s.get(Order, order_id)
+        if not order:
+            raise HTTPException(404, "Заказ не найден")
+        run_ai(order)
+        s.add(order)
+        s.commit()
+        s.refresh(order)
+        return order
+
+@app.post("/orders/import")
+def api_import(days: int = 7):
+    return {"added": import_from_mail(days)}
 
 @app.post("/orders")
 def create_order(data: OrderCreate):

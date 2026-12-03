@@ -10,20 +10,32 @@
   input, select, button { font:inherit; padding:8px 10px; border-radius:8px; border:1px solid #334155; background:#0f172a; color:#e2e8f0; }
   button { background:#2563eb; border:none; cursor:pointer; }
   button.danger { background:#dc2626; }
+  button.green { background:#16a34a; }
+  button.purple { background:#7c3aed; }
+  button.small { padding:4px 8px; font-size:13px; }
+  .urg-high { color:#f87171; font-weight:600; }
+  .summary { color:#c4b5fd; font-size:13px; margin-top:4px; }
+  .err { color:#f87171; font-size:12px; }
+  .reply { background:#0f172a; border-left:3px solid #7c3aed; padding:8px 10px; border-radius:6px; font-size:13px; white-space:pre-wrap; }
   form.inline { display:inline; }
   .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
   table { width:100%; border-collapse:collapse; }
   th, td { text-align:left; padding:10px; border-bottom:1px solid #334155; vertical-align:top; }
   .badge { padding:3px 10px; border-radius:999px; font-size:13px; }
   .new { background:#2563eb; } .in_work { background:#d97706; } .done { background:#16a34a; }
+  .src { font-size:12px; color:#94a3b8; }
+  .msg { background:#14532d; padding:10px 14px; border-radius:8px; margin-bottom:16px; }
+  details pre { white-space:pre-wrap; background:#0f172a; padding:10px; border-radius:8px; font-size:13px; }
   a { color:#93c5fd; }
 </style>
 </head>
 <body>
 <h1>📦 OrdersCRM</h1>
 
-<div class="card">
-  <form class="row" method="get" action="/">
+{% if msg %}<div class="msg">{{ msg }}</div>{% endif %}
+
+<div class="card row">
+  <form class="row" method="get" action="/" style="flex:1">
     <input name="q" value="{{ q }}" placeholder="Поиск: имя, телефон, сайт, товар">
     <select name="status">
       <option value="">Все статусы</option>
@@ -33,6 +45,12 @@
     </select>
     <button>Найти</button>
     <a href="/">Сбросить</a>
+  </form>
+  <form method="post" action="/panel/import">
+    <button class="green">📥 Загрузить из почты</button>
+  </form>
+  <form method="post" action="/panel/ai-all">
+    <button class="purple">🤖 Разобрать ИИ все новые</button>
   </form>
 </div>
 
@@ -53,11 +71,26 @@
     <tr><th>#</th><th>Дата</th><th>Сайт</th><th>Клиент</th><th>Заказ</th><th>Сумма</th><th>Статус</th><th></th></tr>
     {% for o in orders %}
     <tr>
-      <td>{{ o.id }}</td>
+      <td>{{ o.id }}<br><span class="src">{{ "✉️ почта" if o.source == "email" else "✍️ вручную" }}</span></td>
       <td>{{ to_ekb(o.created_at) }}</td>
       <td>{{ o.site }}</td>
       <td>{{ o.customer }}<br><small>{{ o.phone }}</small></td>
-      <td>{{ o.items }}</td>
+      <td>
+        {{ o.items }}
+        {% if o.urgency %}<div class="{{ 'urg-high' if o.urgency == 'high' else 'src' }}">{{ urgency[o.urgency] }}</div>{% endif %}
+        {% if o.summary %}<div class="summary">🤖 {{ o.summary }}</div>{% endif %}
+        {% if o.ai_status == "error" %}<div class="err">Ошибка ИИ: {{ o.ai_error }}</div>{% endif %}
+        {% if o.reply_draft %}
+        <details><summary class="src">✉️ черновик ответа клиенту</summary>
+          <div class="reply" id="reply-{{ o.id }}">{{ o.reply_draft }}</div>
+          <button class="small" type="button"
+            onclick="navigator.clipboard.writeText(document.getElementById('reply-{{ o.id }}').innerText); this.innerText='Скопировано ✓'">Копировать</button>
+        </details>
+        {% endif %}
+        {% if o.raw_text %}
+        <details><summary class="src">текст письма</summary><pre>{{ o.raw_text }}</pre></details>
+        {% endif %}
+      </td>
       <td>{{ "{:,.0f}".format(o.total).replace(",", " ") }} ₽</td>
       <td>
         <span class="badge {{ o.status }}">{{ statuses[o.status] }}</span>
@@ -70,6 +103,9 @@
         </form>
       </td>
       <td>
+        <form class="inline" method="post" action="/panel/orders/{{ o.id }}/ai" title="Разобрать ИИ">
+          <button class="purple small">🤖</button>
+        </form>
         <form class="inline" method="post" action="/panel/orders/{{ o.id }}/delete"
               onsubmit="return confirm('Удалить заказ #{{ o.id }}?')">
           <button class="danger">✕</button>
