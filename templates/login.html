@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Вход — OrdersCRM</title>
+<style>
+  body { background:#0f172a; color:#e2e8f0; font-family:system-ui, sans-serif;
+         display:flex; align-items:center; justify-content:center; height:100vh; margin:0; }
+  form { background:#1e293b; padding:28px; border-radius:12px; width:300px; }
+  h1 { margin:0 0 18px; font-size:22px; }
+  input { width:100%; box-sizing:border-box; margin-bottom:12px; padding:9px 10px; border-radius:8px;
+          border:1px solid #334155; background:#0f172a; color:#e2e8f0; }
+  button { width:100%; padding:10px; border:0; border-radius:8px; background:#2563eb; color:#fff; cursor:pointer; }
+  .err { color:#f87171; margin-bottom:12px; font-size:14px; }
+</style>
+</head>
+<body>
+<form method="post" action="/login">
+  <h1>📦 OrdersCRM</h1>
+  {% if error %}<div class="err">{{ error }}</div>{% endif %}
+  <input name="login" placeholder="Логин" autofocus required>
+  <input name="password" type="password" placeholder="Пароль" required>
+  <button>Войти</button>
+</form>
+</body>
+</html>

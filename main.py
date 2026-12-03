@@ -8,6 +8,7 @@ from sqlmodel import SQLModel, Field, Session, create_engine, select, or_
 
 from mail_import import fetch_order_mails
 from ai import analyze_order
+from auth import AuthMiddleware, COOKIE_NAME, check_password, make_session
 
 import os
 
@@ -53,6 +54,7 @@ engine = create_engine(DATABASE_URL, pool_pre_ping=True)
 SQLModel.metadata.create_all(engine)
 
 app = FastAPI(title="OrdersCRM")
+app.add_middleware(AuthMiddleware)     # без входа — только страница логина
 templates = Jinja2Templates(directory="templates")
 
 def to_ekb(dt: datetime) -> str:
@@ -96,6 +98,34 @@ def run_ai(order: Order) -> None:
         order.total = data["total"]
     order.urgency, order.summary, order.reply_draft = data["urgency"], data["summary"], data["reply"]
     order.ai_status, order.ai_error = "ok", ""
+
+# ================= ВХОД / ВЫХОД =================
+
+@app.get("/health")
+def health():
+    """Проверка «сервер жив» — для хостинга и мониторинга."""
+    return {"status": "ok"}
+
+@app.get("/login", response_class=HTMLResponse)
+def login_page(request: Request):
+    error = "" if os.getenv("ADMIN_PASSWORD") else "Задай ADMIN_PASSWORD в файле .env"
+    return templates.TemplateResponse(request, "login.html", {"error": error})
+
+@app.post("/login")
+def login(request: Request, login: str = Form(...), password: str = Form(...)):
+    if not check_password(login, password):
+        return templates.TemplateResponse(request, "login.html",
+                                          {"error": "Неверный логин или пароль"}, status_code=401)
+    response = RedirectResponse("/", status_code=303)
+    response.set_cookie(COOKIE_NAME, make_session(login), httponly=True, samesite="lax",
+                        max_age=60 * 60 * 24 * 30)          # помним 30 дней
+    return response
+
+@app.get("/logout")
+def logout():
+    response = RedirectResponse("/login", status_code=303)
+    response.delete_cookie(COOKIE_NAME)
+    return response
 
 # ================= ВЕБ-ПАНЕЛЬ =================
 
